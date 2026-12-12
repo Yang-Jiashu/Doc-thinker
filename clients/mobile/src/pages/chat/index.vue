@@ -387,7 +387,9 @@ async function submitQuestion(question, requestId, contextEnabled, memoryEnabled
     messages.value.push({ role: 'assistant', content: answer,
       id:isFeedbackAnswerId(result?.answer_id,preferences.value.mode === 'demo') ? result.answer_id : '',
       sources:boundedAnswerSources(result?.sources,result.research_core === true), ...researchAnswerMetadata(result) });
-    pendingQuestion.value = null; draft.value = '';
+    pendingQuestion.value = null;
+    // A retry sends the original question even if the user has edited the draft.
+    if (draft.value.trim() === question) draft.value = '';
   } catch (issue) {
     if (visible && request === generation) {
       messages.value = messages.value.filter(item => item.key !== pending.key);
