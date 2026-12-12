@@ -12,7 +12,7 @@ const registrationSource = await readFile(new URL('../public/pwa-register.js',im
 const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest',import.meta.url),'utf8'));
 const files = ['index.html','assets/app.hash.js','static/brand/icon-192.png'].map(path => ({path,integrity:'sha256-ZmFrZQ=='}));
 
-function workerHarness() {
+function workerHarness(entries = files) {
   const scope = 'https://example.test/mobile/';
   const prefix = 'docthinker-mobile-shell-v1:' + encodeURIComponent('/mobile/') + ':';
   const current = prefix + 'test-version';
@@ -22,12 +22,15 @@ function workerHarness() {
     async open(name) {
       if (!stores.has(name)) stores.set(name,new Map());
       const store = stores.get(name);
-      return {put:async (url,response) => { calls.put.push(url); store.set(url,response); },match:async url => store.get(url)?.clone()};
+      return {put:async (url,response) => {
+        await api.beforePut?.(url);
+        calls.put.push(url); store.set(url,response);
+      },match:async url => store.get(url)?.clone()};
     },
     keys:async () => [...stores.keys()],
     delete:async name => { calls.deleted.push(name); return stores.delete(name); },
   };
-  vm.runInNewContext(template.replace('__DT_PWA_VERSION__','test-version').replace('__DT_PWA_FILES__',JSON.stringify(files)),{
+  vm.runInNewContext(template.replace('__DT_PWA_VERSION__','test-version').replace('__DT_PWA_FILES__',JSON.stringify(entries)),{
     URL,Request,Response,Set,caches,
     fetch: request => { calls.fetch.push(request); return api.fetch(request); },
     self:{registration:{scope},addEventListener:(name,handler) => { handlers[name] = handler; },
@@ -93,6 +96,38 @@ test('a missing static cache entry falls through without runtime caching its res
   assert.equal(h.calls.put.length,putCount); assert.equal(h.calls.fetch.length,files.length + 1);
   h.api.fetch = async () => { throw new Error('offline'); };
   await assert.rejects(h.fetchEvent('assets/app.hash.js'),/offline/);
+});
+
+const manyFiles = Array.from({length:11},(_,i) => ({...files[1],path:'assets/' + i + '.js'}));
+test('install overlaps static downloads with at most four outstanding fetches or writes', async () => {
+  const h = workerHarness(manyFiles);
+  let peak = 0;
+  h.api.fetch = async request => {
+    peak = Math.max(peak,h.calls.fetch.length - h.calls.put.length);
+    await new Promise(resolve => setImmediate(resolve));
+    return new Response(request.url);
+  };
+  await h.lifecycle('install');
+  assert.equal(peak,4);
+  assert.deepEqual(h.calls.put.slice().sort(),manyFiles.map(file => h.scope + file.path).sort());
+});
+
+test('failed install stops dequeuing files and waits for pending cache writes before cleanup', async () => {
+  const h = workerHarness(manyFiles);
+  let release;
+  const paused = new Promise(resolve => { release = resolve; });
+  h.api.beforePut = async url => {
+    if (url.endsWith('/0.js')) throw new Error('quota exceeded');
+    await paused;
+  };
+  const rejected = assert.rejects(h.lifecycle('install'),/quota exceeded/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.calls.deleted,[]);
+  release();
+  await rejected;
+  assert.equal(h.calls.fetch.length,4);
+  assert.equal(h.calls.put.length,3);
+  assert.deepEqual(h.calls.deleted,[h.current]);
 });
 
 test('partial failed install removes only its new cache and preserves the working version', async () => {

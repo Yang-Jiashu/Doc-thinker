@@ -241,12 +241,14 @@ test('private research interrupted request can explicitly continue only the orig
   f.ui.draft.value='Original';await f.ui.send();assert.equal(f.ui.pendingQuestion.value.status,'unconfirmed');await f.ui.send();assert.equal(queries.length,1);
   await f.ui.checkPendingQuestion();f.preferences({useMemory:true,useContext:true,useCache:true,useEvolution:true});await f.ui.reload();f.ui.draft.value='Edited after disconnect';f.ui.useProjectMemory.value=true;
   await f.ui.continuePendingQuestion();assert.equal(queries.length,2);assert.equal(queries[1][1],'Original');assert.deepEqual(queries[0][2],queries[1][2]);
+  assert.equal(f.ui.pendingQuestion.value,null);assert.equal(f.ui.draft.value,'Edited after disconnect');
   for(const key of ['useProjectMemory','useConversationContext','useLLMCache','useSelfEvolution']) assert.equal(queries[1][2][key],false);f.dispose();
 });
 test('normal chat has no reasoning selector and historical memory binds to its original continuation',async()=>{
   const queries=[];const f=mount('chat',{research:{capabilities:async()=>({enabled:true})},api:{ask:async(...args)=>{queries.push(args);if(queries.length===1) throw new Error('Disconnected');return {request_id:args[2].requestId,request_status:'completed',answer:'Recovered'};},queryStatus:async(_sid,id)=>({request_id:id,request_status:'not_found'})}});
   f.preferences({mode:'connected',baseUrl:'https://private.example'});f.hooks.show();await settle();assert.equal(f.ui.reasoningMode,undefined);assert.equal(f.ui.reasoningModes,undefined);f.ui.setMemoryDate({detail:{value:'2025-01-15'}});assert.equal(queries.length,0);f.ui.draft.value='请参考旧案例，帮我写一段讨论';await f.ui.send();assert.equal('reasoningMode' in queries[0][2],false);assert.equal(queries[0][2].memoryAsOf,new Date('2025-01-15T23:59:59').getTime()/1000);
-  await f.ui.checkPendingQuestion();f.ui.memoryDate.value='2026-02-10';await f.ui.continuePendingQuestion();assert.deepEqual(queries[1][2],queries[0][2]);f.dispose();
+  await f.ui.checkPendingQuestion();f.ui.memoryDate.value='2026-02-10';await f.ui.continuePendingQuestion();assert.deepEqual(queries[1][2],queries[0][2]);
+  assert.equal(f.ui.draft.value,'');f.dispose();
   const page=readFileSync(new URL('pages/chat/index.vue',root),'utf8');assert.doesNotMatch(page,/reasoning-options|reasoning-choice|v-for="option in reasoningModes"/);assert.match(page,/直接提问、讨论或写作/);
 });
 test('knowledge support defaults to automatic task routing and freezes its choice in a same-ID continuation',async()=>{
@@ -605,7 +607,8 @@ test('unknown outcome blocks plain send; not_found can explicitly continue the o
   f.preferences({mode:'connected',connectionKind:'invite',inviteUser:{id:'a'},useContext:false});f.hooks.show();await settle();f.ui.draft.value='Original';await f.ui.send();
   assert.equal(f.ui.pendingQuestion.value.status,'unconfirmed');await f.ui.send();assert.equal(calls.length,1);
   await f.ui.checkPendingQuestion();f.preferences({useContext:true});f.ui.draft.value='Edited draft';await f.ui.continuePendingQuestion();
-  assert.equal(calls.length,2);assert.equal(calls[1][1],'Original');assert.deepEqual(calls[0][2],calls[1][2]);assert.equal(calls[1][2].useConversationContext,false);f.dispose();
+  assert.equal(calls.length,2);assert.equal(calls[1][1],'Original');assert.deepEqual(calls[0][2],calls[1][2]);assert.equal(calls[1][2].useConversationContext,false);
+  assert.equal(f.ui.pendingQuestion.value,null);assert.equal(f.ui.draft.value,'Edited draft');f.dispose();
 });
 test('history request references survive a refresh without inventing a lost question or starting a model',async()=>{
   let queries=0;const id='ed0b7a48-cb27-430d-95f1-02b2757a69cc';

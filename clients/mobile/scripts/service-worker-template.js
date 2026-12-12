@@ -7,21 +7,30 @@ const CACHE = PREFIX + VERSION;
 const ENTRIES = FILES.map(file => ({...file,url:new URL(file.path,SCOPE).href}));
 const ALLOWED = new Set(ENTRIES.map(file => file.url));
 const SHELL = new URL('index.html',SCOPE).href;
+const INSTALL_CONCURRENCY = 4;
 
 self.addEventListener('install',event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    try {
+    let next = 0, failure = null;
+    async function cacheFiles() {
       // Fetch exactly the bytes built for this version, without cookies or
       // auth, and fail the install if a gateway injects HTML or redirects.
-      for (const file of ENTRIES) {
+      while (!failure && next < ENTRIES.length) {
+        const file = ENTRIES[next++];
         const response = await fetch(new Request(file.url,{
           credentials:'omit',cache:'reload',redirect:'error',integrity:file.integrity,
         }));
         if (!response.ok || response.redirected || response.type === 'opaque') throw new Error('Static shell unavailable');
         await cache.put(file.url,response);
       }
-    } catch (error) { await caches.delete(CACHE); throw error; }
+    }
+    // Stop taking new files after the first error. Drain outstanding writes
+    // before rolling back, so late workers cannot race cache deletion.
+    await Promise.all(Array.from({length:INSTALL_CONCURRENCY},() =>
+      cacheFiles().catch(error => { if (!failure) failure = error || new Error('Shell install failed'); })
+    ));
+    if (failure) { await caches.delete(CACHE); throw failure; }
     // No skipWaiting: an update must not replace an active draft's runtime.
   })());
 });
